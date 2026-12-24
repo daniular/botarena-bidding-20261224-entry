@@ -4,14 +4,21 @@
 // (order size ceiling capacity seat). If the order is larger than the
 // capacity left, or the ceiling is not above the cost of 3 points per
 // capacity unit, there is no valid bid and we pass. Otherwise we bid
-// inside the valid window [3*size+1, ceiling]: the bid sits higher in
-// that window (more margin, less likely to win) when capacity is scarce
-// relative to the orders still to come, and lower (more likely to win)
-// when capacity is plentiful or the duel is nearly over. From seat 2 we
-// shave one point where the window allows, since seat 1 wins equal bids.
-// The bid is clamped into the valid window, so every bid is a whole
-// number above cost, at or below the ceiling, and within capacity.
-// No randomness, no clock, no state between lines: reruns are identical.
+// inside the valid window [3*size+1, ceiling], choosing where in that
+// window by three things. (1) Scarcity: capacity left versus the orders
+// still to come -- scarce capacity bids higher (more margin, less likely
+// to win, so units survive for later orders), plentiful capacity bids
+// lower. (2) Margin quality: the room above cost per capacity unit --
+// a fat margin per unit is worth winning, so we bid a smaller share of
+// the room and compete for it; a thin margin per unit bids a larger
+// share, a soft pass that only wins at a price worth the units. (3)
+// Expiry: on the last order unused capacity is worthless, so we bid the
+// minimum and take any profit on offer. From seat 2 we shave one point
+// where the window allows, since seat 1 wins equal bids. The bid is
+// clamped into the valid window, so every bid is a whole number above
+// cost, at or below the ceiling, and within capacity. We never pass a
+// valid order. No randomness, no clock, no state between lines: reruns
+// are identical.
 const fs = require("fs");
 const inputDir = process.env.MAKEFUN_INPUT_DIR || "/input";
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
@@ -33,10 +40,20 @@ for (let i = 1; i <= n; i++) {
   // (average size 3). ratio >= 1 means capacity is plentiful.
   const ordersLeft = 31 - order;
   const ratio = capacity / (3 * ordersLeft);
-  // Fraction of the room to ask for: 0.15 when plentiful (bid low, win
-  // often), up to 0.75 when capacity is very scarce (only win at a
-  // healthy margin). Deterministic pure function of the line.
-  let frac = 0.75 - 0.6 * Math.min(1, ratio);
+  // Margin quality: room above the cheapest valid bid, per capacity
+  // unit spent winning. quality >= 1 (6+ points of room per unit) is a
+  // fat order worth competing for; near 0 the order barely pays for
+  // its units, so only win it near the ceiling.
+  const quality = Math.min(1, room / size / 6);
+  // Fraction of the room to ask for: scarcity pushes it up (0.25 when
+  // plentiful, 0.80 when very scarce), margin quality pulls it down by
+  // up to 0.35 (bid keenly on orders that pay well per unit). On the
+  // last order capacity expires unused, so ask for none of the room
+  // and bid the minimum. Deterministic pure function of the line.
+  let frac = 0.8 - 0.55 * Math.min(1, ratio) - 0.35 * quality;
+  if (frac < 0.05) frac = 0.05;
+  if (frac > 0.85) frac = 0.85;
+  if (order >= 30) frac = 0;
   let bid = low + Math.floor(room * frac);
   if (seat === 2 && bid > low) bid -= 1; // seat 1 wins ties
   if (bid < low) bid = low;
